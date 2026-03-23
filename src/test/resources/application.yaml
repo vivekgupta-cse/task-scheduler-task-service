@@ -1,0 +1,38 @@
+spring:
+  application:
+    name: TaskSchedulerTaskService-Test
+
+  datasource:
+    # Points to the postgres-test container started via docker-compose-test.yml
+    # docker-compose-test.yml maps container port 5432 → host port 5433
+    url: jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+
+  jpa:
+    hibernate:
+      # Use 'none' — Flyway already owns schema management.
+      # 'validate' causes SchemaManagementException on fresh containers
+      # because it runs AFTER Flyway but independently checks every column.
+      ddl-auto: none
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+server:
+  port: 0                       # Random port — avoids conflicts with the running app
+
+logging:
+  level:
+    root: WARN
+    com.taskscheduler: DEBUG
+
+jwt:
+  secret: ${JWT_SECRET:test-secret-for-ci-only}
+  expiry-seconds: 3600
