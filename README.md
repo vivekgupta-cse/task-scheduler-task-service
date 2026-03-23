@@ -1,382 +1,181 @@
-# Task Manager Application
-A production-grade Spring Boot REST API for task management with JWT authentication, PostgreSQL database, and comprehensive testing.
+# Task Service (Task Scheduler)
 
-## Plan (Currently under execution)
-![Design_Task_Manager.svg](Design_Task_Manager.svg)
+Brief
+-----
+The Task Service is a focused Spring Boot microservice that provides REST APIs to manage user tasks. It is designed to be deployed behind an API Gateway and to integrate with a separate Auth Service for authentication and token issuance. This repository contains the service implementation, domain logic, persistence layer and tests — it intentionally does not include gateway or auth server code.
 
+Goals
+-----
+- Provide a secure, testable service for task CRUD operations.
+- Apply domain-level input sanitization before persisting user-provided text.
+- Validate incoming requests using tokens issued by the Auth Service (introspection or local dev fallback).
+- Provide production-ready hygiene: actuator endpoints, Flyway migrations, structured logs, and unit/integration tests.
 
-## Features
-- ✅ RESTful API for task CRUD operations
-- 🔐 JWT-based authentication
-- 🐘 PostgreSQL database with Flyway migrations
-- 🧪 Comprehensive test suite (Unit + Integration tests)
-- 📊 JaCoCo code coverage reporting
-- 🐳 Docker support with multi-stage builds
-- 🚀 CI/CD ready with Jenkins pipeline
-- 📝 Structured logging with rotation
-- 🔍 Spring Boot Actuator for monitoring
-- 🎯 Input sanitization with OWASP AntiSamy
-## Tech Stack
-- **Framework**: Spring Boot 4.0.3
-- **Language**: Java 25
-- **Database**: PostgreSQL 16
-- **Build Tool**: Gradle 9.3
-- **Testing**: JUnit 5, Mockito, Spring Test
-- **Security**: Spring Security, JWT (jjwt 0.12.6)
-- **Database Migration**: Flyway
-- **Code Coverage**: JaCoCo
-- **Containerization**: Docker & Docker Compose
-## Prerequisites
-- Java 25 (JDK)
-- Docker & Docker Compose
-- Gradle (wrapper included)
-## Quick Start
-### 1. Clone the Repository
+Repository contents (high level)
+--------------------------------
+- Application code: `src/main/java/com/taskscheduler/taskservice` (controllers, services, configuration, security)
+- Flyway migrations: `src/main/resources/db/migration`
+- Configuration & logging: `src/main/resources` (application.yaml, logback)
+- Tests: `src/test` (unit + integration tests)
+- Build: `build.gradle.kts`
+- License: `LICENSE.txt` (Apache License 2.0)
+
+Architecture (concise)
+----------------------
+This microservice is intended to run as part of a small ecosystem:
+
+- API Gateway (external):
+  - Terminates TLS, performs per-client rate limiting, validates tokens at the edge (recommended), injects `X-Request-Id` for correlation, and routes requests to downstream services.
+
+- Auth Service (external):
+  - Central token issuer and user management. Supports JWKS for signed JWTs and an introspection endpoint for opaque tokens.
+
+- Task Service (this repo):
+  - Business logic, persistence, sanitization, and resource-level authorization/validation.
+
+Security model
+--------------
+- Token issuance: Auth Service (not in this repo). Do not issue tokens from Task Service in production.
+- Token validation: Task Service supports two modes:
+  1. Introspection (recommended when tokens are opaque): configure `jwt.introspect-uri` to call the Auth Service introspection endpoint.
+  2. Local HMAC validation (development only): configure `jwt.secret`. For production, prefer signed JWTs + JWKS.
+- The Task Service also enforces request correlation: the API Gateway MUST inject an `X-Request-Id` header. The Task Service rejects requests that do not include this header (HTTP 400) to guarantee end-to-end traceability.
+
+Quick start (developer)
+-----------------------
+Prerequisites
+ - Java (compatible JDK, configured by Gradle toolchain)
+ - PostgreSQL (or configure your datasource to a reachable DB)
+
+Build and run tests
+
 ```bash
-git clone https://github.com/vivekgupta-cse/TaskManagerApplication.git
-cd TaskManagerApplication
+./gradlew test
 ```
-### 2. Development Environment
-#### Start Development Database
+
+Run the application locally
+
 ```bash
-docker compose -f docker_scripts/docker-compose-postgres.yml up -d
-```
-#### Run the Application Locally
-```bash
-# Using Gradle
-./gradlew bootRun --args='--spring.profiles.active=local'
-# Or build and run JAR
+# Start using the default profile
+./gradlew bootRun
+
+# Or build JAR and run
 ./gradlew bootJar
-java -jar build/libs/TaskManagerApplication.jar
+java -jar build/libs/*.jar
 ```
-The application will start on `http://localhost:9090`
-### 3. Using Docker (Recommended)
-#### Build and Run Everything
+
+Configuration
+-------------
+Sensitive configuration (datasource creds, secrets) should be provided via environment variables or an externalized configuration file such as an `application-local.yaml` (a sample file exists under `src/main/resources`). Typical environment variables:
+
 ```bash
-# Build the JAR
-./gradlew bootJar
-# Start PostgreSQL and Application
-docker compose -f docker_scripts/docker-compose-postgres.yml -f docker_scripts/docker-compose-app.yml up -d
-```
-#### Stop Services
-```bash
-# Stop and preserve data
-docker compose -f docker_scripts/docker-compose-postgres.yml -f docker_scripts/docker-compose-app.yml down
-# Stop and remove data volumes
-docker compose -f docker_scripts/docker-compose-postgres.yml -f docker_scripts/docker-compose-app.yml down -v
-```
-## Configuration
-The application uses environment variables for sensitive configuration:
-```bash
-# Required Environment Variables
 export SPRING_DATASOURCE_URL="jdbc:postgresql://localhost:5432/task_db"
 export SPRING_DATASOURCE_USERNAME="your_username"
 export SPRING_DATASOURCE_PASSWORD="your_password"
-# Optional
-export SERVER_PORT=8086
+export SERVER_PORT=8086   # optional
 ```
-For local development, you can create `application-local.yaml` with your credentials (this file is gitignored).
-## API Documentation
-### Base URL: `http://localhost:8086
-### Authentication Endpoints
-#### Register User
-```bash
-POST /api/auth/register
-Content-Type: application/json
-{
-  "username": "john",
-  "password": "password123"
-}
-```
-#### Login
-```bash
-POST /api/auth/login
-Content-Type: application/json
-{
-  "username": "john",
-  "password": "password123"
-}
-Response: 
-{
-  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-}
-```
-### Task Endpoints (Authenticated)
-All task endpoints require JWT token in the Authorization header:
-```
-Authorization: Bearer <your-jwt-token>
-```
-#### Get All Tasks
-```bash
-GET /api/tasks?page=0&size=10&sort=createdAt,desc
-# Filter by title (case-insensitive partial match)
-GET /api/tasks?title=groceries
-# Filter by completion status
-GET /api/tasks?completed=true
-# Combined filters with sorting
-GET /api/tasks?title=meeting&completed=false&sort=header,asc
-```
-#### Get Task by ID
-```bash
-GET /api/tasks/{id}
-```
-#### Create Task
-```bash
-POST /api/tasks
-Content-Type: application/json
-Authorization: Bearer <token>
-{
-  "title": "Buy Groceries",
-  "description": "Milk, Bread, Eggs",
-  "completed": false
-}
-```
-#### Update Task
-```bash
-PUT /api/tasks/{id}
-Content-Type: application/json
-Authorization: Bearer <token>
-{
-  "title": "Buy Groceries - Updated",
-  "description": "Milk, Bread, Eggs, Butter",
-  "completed": true
-}
-```
-#### Delete Task
-```bash
-DELETE /api/tasks/{id}
-Authorization: Bearer <token>
-Response: 204 No Content
-```
-### Actuator Endpoints
-```bash
-# Health check
-GET /actuator/health
-# Application info
-GET /actuator/info
-# Metrics
-GET /actuator/metrics
-```
-## Testing
-### Run All Tests
-```bash
-./gradlew test
-```
-### Run Tests with Coverage Report
-```bash
-./gradlew test jacocoTestReport
-# View report
-open build/reports/jacoco/test/html/index.html
-```
-### Test with Real PostgreSQL Database
-```bash
-# Start test database
-docker compose -f docker_scripts/docker-compose-postgres-test.yml up -d
-# Run tests
-./gradlew test
-# Stop test database
-docker compose -f docker_scripts/docker-compose-postgres-test.yml down
-```
-## Database Migrations
-Flyway migrations are located in `src/main/resources/db/migration/`
-- Migrations run automatically on application startup
-- Naming convention: `V{version}__{description}.sql`
-- Example: `V1__init.sql`, `V2__add_users_table.sql`
-## Project Structure
-```
-TaskManagerApplication/
-├── src/
-│   ├── main/
-│   │   ├── java/com/taskmanager/app/
-│   │   │   ├── config/          # Spring Security, JPA, Flyway config
-│   │   │   ├── controller/      # REST controllers
-│   │   │   ├── dto/             # Data Transfer Objects
-│   │   │   ├── exception/       # Custom exceptions & global handler
-│   │   │   ├── mapper/          # Entity-DTO mappers (MapStruct)
-│   │   │   ├── model/           # JPA entities
-│   │   │   ├── repository/      # Spring Data JPA repositories
-│   │   │   ├── security/        # JWT filter & authentication
-│   │   │   ├── service/         # Business logic
-│   │   │   └── specification/   # JPA Specifications for filtering
-│   │   └── resources/
-│   │       ├── application.yaml # Main configuration
-│   │       └── db/migration/    # Flyway SQL scripts
-│   └── test/                    # Unit & Integration tests
-├── docker_scripts/              # Docker compose files
-├── Jenkinsfile                  # CI/CD pipeline definition
-└── README.md
-```
-## CI/CD with Jenkins
-The project includes a complete Jenkins pipeline that:
-1. ✅ Checks out code from GitHub
-2. 🔨 Builds the JAR file
-3. 🧪 Runs all tests
-4. 🐳 Builds Docker image
-5. 📤 Pushes to GCP Artifact Registry
-6. 🚀 Deploys to Google Cloud Run
-### Prerequisites for Jenkins
-- Jenkins with Pipeline plugin
-- Jenkins credentials configured:
-  - `test-db-url`, `test-db-username`, `test-db-password` (for tests)
-  - `gcp-service-account-json` (for GCP deployment)
-  - `gcp-project-id` (GCP project ID)
-  - `gcp-region` (deployment region)
-## Deployment
-### Google Cloud Run
-```bash
-# Build JAR
-./gradlew bootJar
-# Build Docker image
-docker build -f docker_scripts/Dockerfile -t task-manager:latest .
-# Configure Docker for GCP
-gcloud auth configure-docker us-central1-docker.pkg.dev
-# Tag and push
-docker tag task-manager:latest us-central1-docker.pkg.dev/YOUR-PROJECT/task-repo/task-manager:latest
-docker push us-central1-docker.pkg.dev/YOUR-PROJECT/task-repo/task-manager:latest
-# Deploy to Cloud Run
-gcloud run deploy task-manager \
-  --image us-central1-docker.pkg.dev/YOUR-PROJECT/task-repo/task-manager:latest \
-  --region us-central1 \
-  --port 9090 \
-  --allow-unauthenticated \
-  --set-env-vars=SPRING_DATASOURCE_URL=<db-url>,SPRING_DATASOURCE_USERNAME=<user>,SPRING_DATASOURCE_PASSWORD=<pass>
-```
-## Security Features
-- 🔐 JWT-based authentication with HS256 algorithm
-- 🔒 Password encryption with BCrypt
-- 🛡️ XSS protection with OWASP AntiSamy
-- 🚫 SQL injection prevention via JPA/Hibernate
-- ✅ Input validation using Jakarta Validation
-- 🔍 Security headers configured
-## Logging
-Logs are written to:
-- **Console**: All environments
-- **File**: `logs/app.log` (rotates at 10MB, keeps 7 files)
-Log levels:
-- Production: INFO
-- Development: DEBUG (with SQL logging)
-## Data Persistence
-Database data is stored in Docker volumes. To preserve data:
-```bash
-# Stop without removing volumes
-docker compose down
-# To remove data completely
-docker compose down -v
-```
-You can also mount a local directory in `docker-compose.yml`:
+
+To enable token introspection, set:
+
 ```yaml
-volumes:
-  - ./database/postgresql/data:/var/lib/postgresql/data
+# application-local.yaml or environment variables
+jwt:
+  introspect-uri: https://auth.example.com/oauth2/introspect
 ```
-## Performance Features
-- ⚡ Virtual threads enabled (Java 21+ feature)
-- 🚀 Connection pooling (HikariCP)
-- 📊 Lazy loading for JPA relationships
-- 🎯 Efficient pagination and sorting
-- 💾 Database indexing on frequently queried fields
-## Troubleshooting
-### Application won't start
-1. **Check database connection**:
-   ```bash
-   docker compose -f docker_scripts/docker-compose-postgres.yml ps
-   ```
-2. **Verify environment variables**:
-   ```bash
-   echo $SPRING_DATASOURCE_URL
-   ```
-3. **Check logs**:
-   ```bash
-   # Docker logs
-   docker compose logs taskmanager-app
-   # File logs
-   tail -f logs/app.log
-   ```
-### Tests failing
-1. **Ensure test database is running**:
-   ```bash
-   docker compose -f docker_scripts/docker-compose-postgres-test.yml up -d
-   ```
-2. **Check test database connection**:
-   ```bash
-   docker compose -f docker_scripts/docker-compose-postgres-test.yml ps
-   ```
-3. **Run with debug logging**:
-   ```bash
-   ./gradlew test --info
-   ```
-### Port already in use
+
+Database migrations
+-------------------
+Flyway SQL migrations are located in `src/main/resources/db/migration` and are applied automatically on startup when Flyway is enabled.
+
+HTTP API (core endpoints)
+-------------------------
+Base path: `/api/tasks`
+
+- GET /api/tasks
+  - List tasks. Supports paging and optional filters (title, completed).
+
+- GET /api/tasks/{id}
+  - Retrieve a task by id.
+
+- POST /api/tasks
+  - Create a task. Request body is sanitized (title, description) before validation and persistence.
+
+- PUT /api/tasks/{id}
+  - Update a task. Request values are sanitized before being applied.
+
+- DELETE /api/tasks/{id}
+  - Soft-delete a task (marks deleted flag and timestamp).
+
+Examples
+--------
+Create a task (JSON):
+
 ```bash
-# Change port in environment variable
-export SERVER_PORT=8080
-# Or in application.yaml
-server:
-  port: 8080
+curl -X POST http://localhost:8086/api/tasks \
+  -H "Authorization: Bearer <token>" \
+  -H "X-Request-Id: <uuid>" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Buy groceries","description":"Milk, eggs"}'
 ```
-## Contributing
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-## License
-This project is licensed under the MIT License - see the LICENSE file for details.
-## Contact
-For questions or support, please open an issue on GitHub.
 
----
+Security & sanitization details
+-------------------------------
+- The `SanitizationService` strips dangerous HTML/JavaScript from user-provided text using OWASP AntiSamy. Sanitization is applied in `TaskService` before validation and persistence.
+- The service validates tokens via `JwtService`. For production, configure the gateway and auth service to issue signed JWTs (RS256/ES256) and provide a JWKS endpoint for local verification by services. If you must use opaque tokens, configure `jwt.introspect-uri`.
 
-## 🆕 Usage Instructions for Observability & Request ID Propagation (2026-03-16)
+Observability
+-------------
+- Actuator endpoints available when enabled: `/actuator/health`, `/actuator/info`, `/actuator/prometheus` (for Prometheus scraping).
+- Structured logging (MDC) uses the `X-Request-Id` value for request correlation. Ensure the Gateway injects this header.
 
-### 1. X-Request-Id Propagation
-- Every HTTP request is checked for an `X-Request-Id` header.
-- If present, the same value is echoed in the response and used for logging/tracing.
-- If missing, a new UUID is generated, set in the response, and used for logging/tracing.
-- **How to use:**
-  - Clients may send `X-Request-Id` in requests for traceability.
-  - All responses will include `X-Request-Id`.
+Testing
+-------
+- Run unit and integration tests with Gradle:
 
-### 2. Prometheus & Grafana for Local Observability
-- **Start Prometheus & Grafana:**
-  ```bash
-  docker compose -f docker_scripts/docker-compose-observability.yml up -d
-  ```
-- **Prometheus config:** Scrapes metrics from your app at `/actuator/prometheus` (see `docker_scripts/prometheus.yml`).
-- **Grafana:**
-  - Access at [http://localhost:3000](http://localhost:3000) (default admin password: `admin`).
-  - Add Prometheus as a data source (URL: `http://prometheus:9090` inside Docker, or `http://localhost:9091` from host).
-
-### 3. OpenTelemetry Collector (OTLP) for Tracing
-- **Start OTEL Collector:**
-  ```bash
-  docker compose -f docker_scripts/docker-compose-otel.yml up -d
-  ```
-- **Config:** Minimal config at `docker_scripts/otel-collector-config.yaml` using the OTEL `debug` exporter (prints traces to collector stdout).
-- **Point your app to the collector:**
-  ```bash
-  export OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:4318/v1/traces"
-  # Then start your app as usual
-  ```
-- **Result:** Traces from your app will appear in the OTEL Collector logs.
-
-- **Use one of these commands to view the logs:**
-  ```bash
-     docker logs otel-collector > otel.log 2>&1
-     docker compose -f docker_scripts/docker-compose-otel.yml logs -f
-  ```
-- You should be able to see the trace id and span id from app.log in the otel logs.
-
-### 4. Example: Running Everything Together
 ```bash
-# Start DB, App, Observability, and OTEL Collector
-# (in separate terminals or with multiple compose files)
-docker compose -f docker_scripts/docker-compose-postgres.yml up -d
-docker compose -f docker_scripts/docker-compose-app.yml up -d
-docker compose -f docker_scripts/docker-compose-observability.yml up -d
-docker compose -f docker_scripts/docker-compose-otel.yml up -d
+./gradlew test
 ```
 
----
+- Generate code coverage report:
 
-For more details, see the respective files in `docker_scripts/`.
+```bash
+./gradlew jacocoTestReport
+# then open build/reports/jacoco/test/html/index.html
+```
 
-**Note**: Ensure you never commit sensitive information like passwords or API keys. Use environment variables or local configuration files (which are gitignored).
+Project layout (relevant paths)
+------------------------------
+
+```
+src/main/java/com/taskscheduler/taskservice/   # controllers, services, config, security, repository
+src/main/resources/                           # application.yaml, logback, db/migration
+src/test/                                     # unit and integration tests
+build.gradle.kts                               # Gradle build
+LICENSE.txt                                    # Apache License 2.0
+README.md                                      # this file
+```
+
+Contributing
+------------
+- Fork the repository, create a feature branch, run tests locally, and open a pull request. Keep changes small and well-tested.
+
+Author & License
+----------------
+- Author: Vivek Gupta — gvivek206@gmail.com
+- License: Apache License, Version 2.0, January 2004 (see `LICENSE.txt`)
+
+Support & contact
+-----------------
+- For issues, feature requests and questions: open an issue in this repository.
+
+Next improvements (optional)
+---------------------------
+- Add a health indicator for sanitization policy loading (so that deployments can fail-fast if AntiSamy policy is missing).
+- Provide an optional Dockerfile and minimal `docker-compose` for local development in a separate infra repo.
+- Replace custom JWT validation with Spring Security resource-server + JWKS (recommended for production).
+
+***
+
+If you want me to implement any of the optional improvements above, tell me which one to start with and I will update the codebase and tests accordingly.
+
+
